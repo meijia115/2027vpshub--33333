@@ -1,0 +1,353 @@
+# VPS Hub 自动检查：03 号编码规范第六节的 9 项检查。
+# 每一项是一个单独的任务，在 GitHub 的 Actions 页面上分成 9 行显示，哪一项没通过一眼就能看出来。
+#
+# 安全和可复现设置：
+#   整个流程只有“读取代码”的权限（permissions: contents: read）；
+#   所有第三方动作都固定到完整的 40 位提交编号，后面的注释是对应的版本号（宪法第 32 条）；
+#   Go 固定为 go1.27.5，并设置 GOTOOLCHAIN=local，不允许 Go 自己去下载别的版本；
+#   setup-go 关闭缓存（cache: false），每次都从干净的环境开始，避免缓存带来不可控的因素；
+#   staticcheck、shellcheck 都写死版本号，shellcheck 下载后先核对 SHA-256 指纹再使用。
+# 版本、提交编号和核对来源见 docs/deliveries/core-01.md。
+name: 自动检查
+
+on:
+  push:
+    branches:
+      - "**"
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  GOTOOLCHAIN: local
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  lint:
+    name: 1 格式与静态检查（gofmt、go vet、staticcheck）
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: 取出代码
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: 安装 Go 1.27.5
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.5"
+          check-latest: false
+          cache: false
+      - name: 确认 Go 版本是 go1.27.5
+        run: |
+          set -euo pipefail
+          v="$(go version)"
+          echo "$v"
+          case "$v" in
+            *" go1.27.5 "*) echo "Go 版本正确。" ;;
+            *) echo "::error::Go 版本不对：应该是 go1.27.5，实际是：$v"; exit 1 ;;
+          esac
+      - name: 检查代码格式（gofmt）
+        run: |
+          set -euo pipefail
+          unformatted="$(gofmt -l .)"
+          if [ -n "$unformatted" ]; then
+            echo "::error::以下文件的格式不符合 gofmt 标准，请在本地运行 gofmt -w 后再提交："
+            echo "$unformatted"
+            exit 1
+          fi
+          echo "格式检查通过：所有 Go 文件都符合 gofmt 标准。"
+      - name: 代码静态检查（go vet）
+        run: |
+          set -euo pipefail
+          if ! go vet ./...; then
+            echo "::error::go vet 发现了问题，请按上面列出的文件和行号修改。"
+            exit 1
+          fi
+          echo "go vet 检查通过。"
+      - name: 安装 staticcheck v0.8.2（发布版 2026.2.2）
+        run: |
+          set -euo pipefail
+          go install honnef.co/go/tools/cmd/staticcheck@v0.8.2
+          "$(go env GOPATH)/bin/staticcheck" -version
+      - name: 深度静态检查（staticcheck）
+        run: |
+          set -euo pipefail
+          if ! "$(go env GOPATH)/bin/staticcheck" ./...; then
+            echo "::error::staticcheck 发现了问题，请按上面列出的文件和行号修改。"
+            exit 1
+          fi
+          echo "staticcheck 检查通过。"
+
+  test:
+    name: 2 测试与覆盖率（地基层 80%、业务层 60%）
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: 取出代码
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: 安装 Go 1.27.5
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.5"
+          check-latest: false
+          cache: false
+      - name: 确认 Go 版本是 go1.27.5
+        run: |
+          set -euo pipefail
+          v="$(go version)"
+          echo "$v"
+          case "$v" in
+            *" go1.27.5 "*) echo "Go 版本正确。" ;;
+            *) echo "::error::Go 版本不对：应该是 go1.27.5，实际是：$v"; exit 1 ;;
+          esac
+      - name: 运行全部测试（含数据竞争检测）
+        run: |
+          set -euo pipefail
+          if ! go test -race -covermode=atomic -coverprofile=coverage.out ./...; then
+            echo "::error::有测试没通过，请看上面标着 FAIL 的测试和它打印的中文说明。"
+            exit 1
+          fi
+          echo "全部测试通过。"
+      - name: 检查覆盖率门槛
+        run: |
+          set -euo pipefail
+          go run ./tools/covercheck -profile coverage.out -root .
+
+  build:
+    name: 3 双架构编译（amd64、arm64）与静态链接检查
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: 取出代码
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: 安装 Go 1.27.5
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.5"
+          check-latest: false
+          cache: false
+      - name: 确认 Go 版本是 go1.27.5
+        run: |
+          set -euo pipefail
+          v="$(go version)"
+          echo "$v"
+          case "$v" in
+            *" go1.27.5 "*) echo "Go 版本正确。" ;;
+            *) echo "::error::Go 版本不对：应该是 go1.27.5，实际是：$v"; exit 1 ;;
+          esac
+      - name: 准备版本信息（版本号取提交编号，编译时间取提交时间）
+        run: |
+          set -euo pipefail
+          echo "VPSHUB_VERSION=dev-$(git rev-parse --short=12 HEAD)" >> "$GITHUB_ENV"
+          echo "VPSHUB_BUILD_TIME=$(TZ=UTC git log -1 --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_ENV"
+      - name: 编译 amd64 和 arm64 两个版本
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          for arch in amd64 arm64; do
+            echo "正在编译 linux/${arch} ……"
+            if ! CGO_ENABLED=0 GOOS=linux GOARCH="${arch}" go build -trimpath -buildvcs=false -ldflags "-X main.version=${VPSHUB_VERSION} -X main.buildTime=${VPSHUB_BUILD_TIME}" -o "dist/vps-hub-linux-${arch}" ./cmd/vps-hub; then
+              echo "::error::linux/${arch} 版本编译失败，请看上面的错误信息。"
+              exit 1
+            fi
+          done
+          echo "两个版本都编译成功，文件指纹（SHA-256）如下："
+          sha256sum dist/vps-hub-linux-amd64 dist/vps-hub-linux-arm64
+      - name: 检查两个程序都是静态链接（不依赖系统库）
+        run: |
+          set -euo pipefail
+          go run ./tools/elfcheck dist/vps-hub-linux-amd64 dist/vps-hub-linux-arm64
+      - name: 试运行 amd64 版本的 version 命令
+        run: |
+          set -euo pipefail
+          out="$(./dist/vps-hub-linux-amd64 version)"
+          echo "$out"
+          case "$out" in
+            *"版本号：${VPSHUB_VERSION}"*) echo "版本信息已正确写入程序。" ;;
+            *) echo "::error::程序里的版本号不对，编译参数 -ldflags -X 可能没有生效。"; exit 1 ;;
+          esac
+      - name: 检查同一份代码编译两次结果完全一致（可复现）
+        run: |
+          set -euo pipefail
+          # 用一个全新的编译缓存重新编译一次，确认两次结果一致不是因为用了缓存。
+          GOCACHE="${RUNNER_TEMP}/gocache-again" CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -buildvcs=false -ldflags "-X main.version=${VPSHUB_VERSION} -X main.buildTime=${VPSHUB_BUILD_TIME}" -o dist/vps-hub-linux-amd64.again ./cmd/vps-hub
+          if ! cmp -s dist/vps-hub-linux-amd64 dist/vps-hub-linux-amd64.again; then
+            echo "::error::同一份代码编译两次得到的程序不一样，违反宪法第 32 条（可复现）。"
+            sha256sum dist/vps-hub-linux-amd64 dist/vps-hub-linux-amd64.again
+            exit 1
+          fi
+          echo "两次编译的程序完全一致（可复现）。"
+
+  deps:
+    name: 4 依赖规则（下层不调上层、业务模块互不调用）
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: 取出代码
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: 安装 Go 1.27.5
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.5"
+          check-latest: false
+          cache: false
+      - name: 检查 internal/ 和 cmd/ 的导入方向
+        run: |
+          set -euo pipefail
+          go run ./tools/depcheck -root .
+
+  forbid:
+    name: 5 禁用写法扫描（shell 整句执行、os/exec、直接写文件、默认 HTTP 客户端）
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: 取出代码
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: 安装 Go 1.27.5
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.5"
+          check-latest: false
+          cache: false
+      - name: 扫描禁用写法
+        run: |
+          set -euo pipefail
+          go run ./tools/forbidscan -root .
+
+  secrets:
+    name: 6 秘密扫描（密码、密钥、令牌、私钥）
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: 取出代码
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: 安装 Go 1.27.5
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.5"
+          check-latest: false
+          cache: false
+      - name: 扫描整个仓库里像秘密的字符串
+        run: |
+          set -euo pipefail
+          go run ./tools/secretscan -root .
+
+  gomod:
+    name: 7 依赖清单（go mod verify、go mod tidy 不改动文件）
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: 取出代码
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: 安装 Go 1.27.5
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.5"
+          check-latest: false
+          cache: false
+      - name: 核对依赖组件没有被篡改（go mod verify）
+        run: |
+          set -euo pipefail
+          if ! go mod verify; then
+            echo "::error::go mod verify 没通过：下载到的依赖组件和 go.sum 里记录的指纹对不上。"
+            exit 1
+          fi
+      - name: 确认 go mod tidy 不改动 go.mod、go.sum
+        run: |
+          set -euo pipefail
+          go mod tidy
+          if ! git diff --exit-code -- go.mod; then
+            echo "::error::运行 go mod tidy 后 go.mod 变了（上面是变化内容），说明 go.mod 和代码实际用到的依赖不一致。请在本地运行 go mod tidy 后重新提交。"
+            exit 1
+          fi
+          if [ -f go.sum ]; then
+            if [ -z "$(git ls-files -- go.sum)" ]; then
+              echo "::error::go mod tidy 生成了 go.sum，但仓库里没有提交它。有第三方依赖时 go.sum 必须提交（宪法第 32 条）。"
+              exit 1
+            fi
+            if ! git diff --exit-code -- go.sum; then
+              echo "::error::运行 go mod tidy 后 go.sum 变了（上面是变化内容），请在本地运行 go mod tidy 后重新提交。"
+              exit 1
+            fi
+            echo "go.sum 已提交，并且和 go.mod 一致。"
+          else
+            if [ -n "$(git ls-files -- go.sum)" ]; then
+              echo "::error::仓库里提交了 go.sum，但 go mod tidy 认为不需要它，请把它从仓库里删除。"
+              exit 1
+            fi
+            echo "目前没有任何第三方依赖，go mod tidy 没有生成 go.sum，这是正确的。以后加入第三方组件时，go.sum 必须一起提交。"
+          fi
+          echo "依赖清单检查通过。"
+
+  shellcheck:
+    name: 8 安装脚本检查（shellcheck v0.12.0）
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: 取出代码
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: 下载 shellcheck v0.12.0 并核对指纹
+        run: |
+          set -euo pipefail
+          archive="${RUNNER_TEMP}/shellcheck.tar.xz"
+          curl -fsSL --retry 3 -o "${archive}" "https://github.com/koalaman/shellcheck/releases/download/v0.12.0/shellcheck-v0.12.0.linux.x86_64.tar.xz"
+          if ! echo "28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754  ${archive}" | sha256sum -c -; then
+            echo "::error::下载的 shellcheck 和官方发布页记录的指纹（SHA-256）对不上，已停止，不会使用这个文件。"
+            exit 1
+          fi
+          mkdir -p "${RUNNER_TEMP}/shellcheck"
+          tar -xJf "${archive}" -C "${RUNNER_TEMP}/shellcheck" --strip-components=1
+          "${RUNNER_TEMP}/shellcheck/shellcheck" --version
+      - name: 检查 deploy/ 下的安装脚本
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          scripts=(deploy/*.sh)
+          if [ "${#scripts[@]}" -eq 0 ]; then
+            echo "deploy/ 下还没有安装脚本（*.sh），本项检查跳过。"
+            exit 0
+          fi
+          if ! "${RUNNER_TEMP}/shellcheck/shellcheck" "${scripts[@]}"; then
+            echo "::error::安装脚本没通过 shellcheck 检查，请按上面列出的文件、行号和问题编号修改。"
+            exit 1
+          fi
+          echo "安装脚本检查通过：${scripts[*]}"
+
+  web:
+    name: 9 网页外部资源检查
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: 取出代码
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: 安装 Go 1.27.5
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.5"
+          check-latest: false
+          cache: false
+      - name: 检查 web/ 下的网页没有引用外部网站资源
+        run: |
+          set -euo pipefail
+          go run ./tools/webscan -root .
