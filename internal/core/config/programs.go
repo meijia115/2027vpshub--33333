@@ -6,8 +6,11 @@ import "sort"
 // 本次只放 core 自己会用到的；业务模块要用的程序，以后由各模块交付时申请添加。
 // 路径按 Debian 12 / Ubuntu 24 的位置写（这两个系统 /bin 已合并到 /usr/bin）。
 var programs = map[string]string{
-	"systemctl":  "/usr/bin/systemctl",
-	"journalctl": "/usr/bin/journalctl",
+	"systemctl":   "/usr/bin/systemctl",
+	"journalctl":  "/usr/bin/journalctl",
+	"sshd":        "/usr/sbin/sshd",       // core/host：sshd -T 取实际生效的 SSH 端口
+	"ss":          "/usr/bin/ss",          // core/host：查正在监听的 SSH 端口
+	"timedatectl": "/usr/bin/timedatectl", // core/host：时间是否已同步
 }
 
 // Programs 返回允许执行的程序登记表的副本；调用方改动副本不会影响登记表本身。

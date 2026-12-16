@@ -37,6 +37,12 @@ type Paths struct {
 	WebRoot      string // 网站文件 /var/www，每个域名一个子目录
 	KeepaliveDir string // 保活浏览器资料、截图 /var/lib/vps-hub/keepalive
 	DownloadTemp string // 下载临时文件 /var/tmp/vps-hub（放硬盘不放内存）
+
+	OSRelease      string // 系统名称和版本 /etc/os-release（core/host 读取）
+	MemInfo        string // 内存和虚拟内存 /proc/meminfo（core/host 读取）
+	DMIDir         string // 硬件信息目录 /sys/class/dmi/id（core/host 识别云厂商）
+	SSHDConfig     string // SSH 配置 /etc/ssh/sshd_config（core/host 在 sshd -T 取不到时兜底读取，只读不写）
+	SystemdUnitDir string // 系统服务文件目录 /etc/systemd/system（core/svc 写服务文件）
 }
 
 // Default 返回真实机器上的路径。
@@ -78,6 +84,12 @@ func build(root string, at func(string) string) Paths {
 		WebRoot:      at("/var/www"),
 		KeepaliveDir: at("/var/lib/vps-hub/keepalive"),
 		DownloadTemp: at("/var/tmp/vps-hub"),
+
+		OSRelease:      at("/etc/os-release"),
+		MemInfo:        at("/proc/meminfo"),
+		DMIDir:         at("/sys/class/dmi/id"),
+		SSHDConfig:     at("/etc/ssh/sshd_config"),
+		SystemdUnitDir: at("/etc/systemd/system"),
 	}
 }
 

@@ -46,6 +46,11 @@ func TestDefaultMatchesDoc01(t *testing.T) {
 		"WebRoot":         "/var/www",
 		"KeepaliveDir":    "/var/lib/vps-hub/keepalive",
 		"DownloadTemp":    "/var/tmp/vps-hub",
+		"OSRelease":       "/etc/os-release",
+		"MemInfo":         "/proc/meminfo",
+		"DMIDir":          "/sys/class/dmi/id",
+		"SSHDConfig":      "/etc/ssh/sshd_config",
+		"SystemdUnitDir":  "/etc/systemd/system",
 	}
 	got := allPaths(p)
 	if !reflect.DeepEqual(got, want) {
@@ -149,7 +154,7 @@ func TestPrograms(t *testing.T) {
 		t.Fatal("没有登记的程序不应该查得到")
 	}
 	names := ProgramNames()
-	if !reflect.DeepEqual(names, []string{"journalctl", "systemctl"}) {
+	if !reflect.DeepEqual(names, []string{"journalctl", "ss", "sshd", "systemctl", "timedatectl"}) {
 		t.Fatalf("ProgramNames 结果不对：%v", names)
 	}
 	for _, n := range names {
