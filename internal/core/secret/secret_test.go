@@ -71,7 +71,9 @@ func TestRedactBeforeAnyRegistration(t *testing.T) {
 	}
 }
 
-func TestRedactRegistryIsBounded(t *testing.T) {
+// 宪法第 23 条：登记过的秘密要一直打码。登记很多条以后，最早登记的也不能被丢掉；
+// 同一个值重复登记不会让名单变长，名单条数只等于不同秘密的个数。
+func TestRedactRegistryKeepsAll(t *testing.T) {
 	redactMu.Lock()
 	savedVals, savedSet, savedRepl, savedDirty := redactVals, redactSet, redactRepl, redactDirty
 	redactVals, redactSet, redactRepl, redactDirty = nil, map[string]bool{}, nil, false
@@ -81,25 +83,32 @@ func TestRedactRegistryIsBounded(t *testing.T) {
 		redactVals, redactSet, redactRepl, redactDirty = savedVals, savedSet, savedRepl, savedDirty
 		redactMu.Unlock()
 	}()
-	first := "FAKE_SECRET_bound_first"
+	first := "FAKE_SECRET_keep_first"
 	RegisterRedact(first)
 	if Redact(first) != Mask {
 		t.Fatal("刚登记的值应该被打码")
 	}
-	for i := 0; i < maxRedactEntries; i++ {
-		RegisterRedact("FAKE_SECRET_bound_" + strconv.Itoa(i))
+	// 5000 条，超过第 1 轮代码里"满 4096 条丢最早一条"的上限。
+	const total = 5000
+	for i := 0; i < total; i++ {
+		RegisterRedact("FAKE_SECRET_keep_" + strconv.Itoa(i))
 	}
+	for i := 0; i < total; i++ {
+		RegisterRedact("FAKE_SECRET_keep_" + strconv.Itoa(i))
+	}
+	RegisterRedact(first)
 	redactMu.RLock()
-	n := len(redactVals)
+	n, m := len(redactVals), len(redactSet)
 	redactMu.RUnlock()
-	if n != maxRedactEntries {
-		t.Fatalf("登记表应该封顶在 %d 条，实际 %d 条", maxRedactEntries, n)
+	if n != total+1 || m != total+1 {
+		t.Fatalf("登记表应该正好 %d 条（不丢、不重复），实际 %d 条、去重表 %d 条", total+1, n, m)
 	}
-	if Redact(first) != first {
-		t.Fatal("满了以后最早登记的应该被丢掉")
+	if Redact(first) != Mask {
+		t.Fatal("最早登记的秘密也必须一直打码")
 	}
-	if Redact("FAKE_SECRET_bound_" + strconv.Itoa(maxRedactEntries-1)) != Mask {
-		t.Fatal("最近登记的值应该还在")
+	last := "FAKE_SECRET_keep_" + strconv.Itoa(total-1)
+	if Redact(last) != Mask {
+		t.Fatal("最近登记的秘密应该被打码")
 	}
 }
 
@@ -154,7 +163,7 @@ func TestEncryptDecrypt(t *testing.T) {
 	if err != nil || got != plain {
 		t.Fatalf("解密结果不对：%q %v", got, err)
 	}
-	if Redact("x " + plain) != "x ******" {
+	if Redact("x "+plain) != "x ******" {
 		t.Fatal("加密过的明文应该自动登记打码")
 	}
 	empty, err := k.Encrypt("")
@@ -514,6 +523,37 @@ func TestQueueRespectsContext(t *testing.T) {
 	if time.Since(start) > 5*time.Second {
 		t.Fatal("排队没有响应取消")
 	}
+}
+
+// 计算中途出了意外（panic）时也必须让出座位，否则座位越来越少，最后所有登录都会卡住。
+func TestSlotReleasedOnPanic(t *testing.T) {
+	saved := argonIDKey
+	defer func() { argonIDKey = saved }()
+	argonIDKey = func([]byte, []byte, uint32, uint32, uint8, uint32) []byte {
+		panic("模拟计算中途出错")
+	}
+	encoded := encodeHash(argonParams{memory: ArgonMemory, time: ArgonTime, threads: ArgonThreads, salt: make([]byte, 16), hash: make([]byte, 32)})
+	// 万一座位没让出，第 3 次会一直排队；设上时限，排队超时就不会 panic，下面的检查会报出来。
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	for i := 0; i < MaxConcurrentHash+1; i++ {
+		mustPanic(t, func() { _, _ = HashPassword(ctx, "FAKE_SECRET_panic_hash") })
+		mustPanic(t, func() { _, _ = VerifyPassword(ctx, encoded, "FAKE_SECRET_panic_verify") })
+	}
+	if n := len(hashSlots); n != 0 {
+		t.Fatalf("panic 以后座位应该全部让出，实际还占着 %d 个", n)
+	}
+}
+
+// mustPanic 执行 f，并确认它确实 panic 了。
+func mustPanic(t *testing.T, f func()) {
+	t.Helper()
+	defer func() {
+		if recover() == nil {
+			t.Fatal("这里应该 panic，实际没有")
+		}
+	}()
+	f()
 }
 
 func TestRandom(t *testing.T) {
