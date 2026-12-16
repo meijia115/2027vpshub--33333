@@ -185,7 +185,7 @@ func TestToPublicPlainError(t *testing.T) {
 func TestRedactorAppliedEverywhere(t *testing.T) {
 	const fake = "FAKE_SECRET_errs_value_01"
 	prev := SetRedactor(func(s string) string { return strings.ReplaceAll(s, fake, "******") })
-	defer SetRedactor(prev)
+	t.Cleanup(func() { SetRedactor(prev) })
 
 	e := New(CoreInternal, "出错了："+fake, "请检查 "+fake).WithDetail("token=" + fake)
 	if strings.Contains(e.Error(), fake) {
@@ -202,7 +202,7 @@ func TestRedactorAppliedEverywhere(t *testing.T) {
 
 func TestRedactWithoutRedactor(t *testing.T) {
 	prev := SetRedactor(nil)
-	defer SetRedactor(prev)
+	t.Cleanup(func() { SetRedactor(prev) })
 	if got := redact("abc"); got != "abc" {
 		t.Fatalf("没有登记打码函数时应该原样返回：%q", got)
 	}
