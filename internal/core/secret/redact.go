@@ -16,12 +16,11 @@ const Mask = "******"
 // 否则像 "admin"、"1234" 这样的普通文字会在所有日志里被打码，日志就没法看了。
 const MinRedactLen = 6
 
-// maxRedactEntries 限制登记表的大小，防止长期运行时无限增长占内存；满了就丢掉最早登记的。
-const maxRedactEntries = 4096
-
+// 登记表不设条数上限、也从不丢掉旧的：丢掉一条就等于那个秘密以后不再打码，违反宪法第 23 条。
+// 登记表已经去重，条数只等于不同秘密的个数（面板自己的密码、令牌、加密过的明文等），不会无限增长。
 var (
 	redactMu    sync.RWMutex
-	redactVals  []string          // 按登记先后排列
+	redactVals  []string          // 按登记先后排列，只增不删
 	redactSet   map[string]bool   // 用来去重
 	redactRepl  *strings.Replacer // 由 redactVals 生成，长的排在前面
 	redactDirty bool              // 登记表变了、替换器还没重新生成
@@ -43,10 +42,6 @@ func RegisterRedact(v string) {
 	defer redactMu.Unlock()
 	if redactSet[v] {
 		return
-	}
-	if len(redactVals) >= maxRedactEntries {
-		delete(redactSet, redactVals[0])
-		redactVals = redactVals[1:]
 	}
 	redactVals = append(redactVals, v)
 	redactSet[v] = true
