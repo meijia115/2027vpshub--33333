@@ -1,4 +1,7 @@
-// Package store 属于地基层（core），负责 SQLite 数据库：WAL 模式、busy_timeout=5000、单写连接防止锁库；按模块执行升级脚本并记录到 core_migrations；提供 _enc 加密字段读写；数据库文件权限 0600（需求 F1-02，02 号第四节）。
+// Package store 属于地基层（core），负责面板唯一的 SQLite 数据库（需求 F1-02，02 号第四节）：
+// 打开数据库（WAL、busy_timeout=5000、外键；写连接池只有 1 个连接，读连接池只读）、数据库文件及 -wal、-shm 权限 0600、
+// 按模块执行编号升级脚本并记进 core_migrations（发现已执行过的脚本被改过就报错）、
+// 地基自己的 5 张公共表（打包在 migrations/ 里）、普通和加密设置项读写、Encrypt / Decrypt。
 //
-// 目前（地基第 1 步，F1-01）这里只是一个能编译通过的空包，还没有可执行代码，具体功能在后续交付中实现。
+// SQLite 驱动用纯 Go 的 modernc.org/sqlite，不需要 C 编译器。
 package store
