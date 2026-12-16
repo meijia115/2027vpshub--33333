@@ -25,6 +25,9 @@
 | `(*Hub).Publish(事件)` | 发给所有订阅者；类型不对返回 `core.invalid_argument`；时间为空时自动填 UTC |
 | `(*Hub).Progress(任务编号, 模块, 消息)` | 推送任务进度 |
 | `(*Hub).Done(任务编号, 模块, 错误)` | 推送任务完成；错误为 nil 表示成功，失败时只带 `errs.ToPublic` 的三项，绝不带 Detail |
+| `(*Hub).GuardPending(类型, 剩余秒数)` | 推送 `guard.pending`：`module` 填危险改动类型，`seconds` 填剩余秒数；**不带确认令牌** |
+| `(*Hub).GuardReverted(类型, 原因)` | 推送 `guard.reverted`：`module` 填类型，`reason` 填恢复原因（打码后） |
+| `(*Hub).Alert(消息)` | 推送 `alert`：需要人工处理的提醒，例如自动恢复失败 |
 | `AuditEntry` | 一条审计记录 |
 | `MaxFieldLen`、`MaxListLimit` | 审计字段长度上限（512 字符）、`List` 每页上限（500） |
 | `NewAuditor(数据库, 时钟)` | 创建审计器；时钟为空时用默认时钟 |

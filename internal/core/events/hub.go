@@ -154,3 +154,19 @@ func (h *Hub) Done(taskID, module string, err error) {
 	}
 	_ = h.Publish(e)
 }
+
+// GuardPending 推送危险改动正在等确认（guard.pending）：kind 填进 Module，seconds 是剩余秒数。
+// 故意不带确认令牌：事件会发给所有打开的网页，令牌只能从 guard.Begin 的返回值里拿一次。
+func (h *Hub) GuardPending(kind string, seconds int) {
+	_ = h.Publish(Event{Type: TypeGuardPending, Module: kind, Seconds: seconds, Message: "改动已生效，请在倒计时结束前确认保留"})
+}
+
+// GuardReverted 推送危险改动已恢复原来的设置（guard.reverted），reason 是恢复的原因。
+func (h *Hub) GuardReverted(kind, reason string) {
+	_ = h.Publish(Event{Type: TypeGuardReverted, Module: kind, Reason: reason, Message: "已恢复原来的设置"})
+}
+
+// Alert 推送一条需要人工处理的提醒（alert），例如自动恢复失败。
+func (h *Hub) Alert(message string) {
+	_ = h.Publish(Event{Type: TypeAlert, Message: message})
+}

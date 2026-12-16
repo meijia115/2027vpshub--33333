@@ -239,3 +239,42 @@ func TestConcurrentPublishAndCancel(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestGuardPendingEvent(t *testing.T) {
+	h, _ := newTestHub(t)
+	ch, _ := subscribe(t, h)
+	h.GuardPending("firewall", 30)
+	e := recv(t, ch)
+	if e.Type != TypeGuardPending || e.Module != "firewall" || e.Seconds != 30 || e.Message == "" {
+		t.Fatalf("guard.pending 内容不对：%+v", e)
+	}
+	if e.TaskID != "" || e.Reason != "" || e.Error != nil {
+		t.Fatalf("guard.pending 不应带多余字段（尤其不能带令牌）：%+v", e)
+	}
+}
+
+func TestGuardRevertedEventRedacts(t *testing.T) {
+	h, _ := newTestHub(t)
+	ch, _ := subscribe(t, h)
+	secret.RegisterRedact("FAKE_SECRET_guard_reason")
+	h.GuardReverted("edge", "原因 FAKE_SECRET_guard_reason")
+	e := recv(t, ch)
+	if e.Type != TypeGuardReverted || e.Module != "edge" || e.Message == "" {
+		t.Fatalf("guard.reverted 内容不对：%+v", e)
+	}
+	mustContain(t, e.Reason, "原因")
+	mustNotContain(t, e.Reason, "FAKE_SECRET_guard_reason")
+}
+
+func TestAlertEventRedacts(t *testing.T) {
+	h, _ := newTestHub(t)
+	ch, _ := subscribe(t, h)
+	secret.RegisterRedact("FAKE_SECRET_alert_value")
+	h.Alert("自动恢复失败 FAKE_SECRET_alert_value")
+	e := recv(t, ch)
+	if e.Type != TypeAlert || e.Module != "" {
+		t.Fatalf("alert 内容不对：%+v", e)
+	}
+	mustContain(t, e.Message, "自动恢复失败")
+	mustNotContain(t, e.Message, "FAKE_SECRET_alert_value")
+}
