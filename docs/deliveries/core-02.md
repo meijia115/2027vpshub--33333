@@ -420,3 +420,17 @@ go.mod 和 go.sum 的写法依据 Go 1.17 以后的“模块图裁剪”规则�
 | 7 | `git add docs/deliveries/core-02.md` | `[core] 交付单 core-02 第 2 轮修改` |
 
 提交前先 `git status` 看一眼：除了上面这些路径，不应该有其他文件被改动；如果显示别的文件（尤其是只有换行变化的），不要提交它们，告诉总指挥。推送后 9 项检查预计：第 1～6、8、9 项绿色；第 7 项取决于 go.sum 行数（见上表）；第 2 项里 secret、safefile 两个包显示"［达标］"。
+
+### 第 3 轮修改
+
+- **问题**：GitHub 第 1 项的 staticcheck v0.8.2 报 SA9010（deferred return function not called）：`internal/core/errs/errs_test.go` 第 188 行和第 205 行的 `defer SetRedactor(prev)`。`SetRedactor` 返回的是旧打码函数，staticcheck 误以为漏写了结尾的调用。
+- **改法**：两处都改成 `t.Cleanup(func() { SetRedactor(prev) })`，效果和原来一样（测试结束时换回旧打码函数），其他代码不动。全仓搜索确认已无 `defer SetRedactor(` 写法。
+
+### 建议的提交拆分（第 3 轮）
+
+在 `dev/core` 分支上按顺序执行，全部提交完再 `git push origin dev/core`：
+
+| # | 命令 | 提交说明 |
+|---|---|---|
+| 1 | `git add -- internal/core/errs/errs_test.go` | `[core] 修正 errs 测试里恢复打码函数的写法（staticcheck SA9010）` |
+| 2 | `git add -- docs/deliveries/core-02.md` | `[core] 交付单 core-02 第 3 轮修改` |
