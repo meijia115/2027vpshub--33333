@@ -72,6 +72,15 @@
 | `svc.invalid_unit` | 服务文件内容不对，已拒绝 | 请把日志发给我 |
 | `events.unknown_hook` | 使用了没有登记的事件钩子 | 请把日志发给我 |
 | `events.hook_rejected` | 有模块不同意这次操作，已停止 | 按提示先处理相关内容后再试 |
+| `jobs.low_memory` | 服务器空闲内存不够，任务推迟 30 分钟后仍无法执行 | 关掉暂时不用的软件后再试 |
+| `jobs.interrupted` | 面板重启，这个任务被中断了 | 需要的话请重新操作 |
+| `guard.busy` | 上一个危险改动还在等你确认，请先确认或恢复它 | 在页面顶部的倒计时条上点“确认保留”或“立即恢复” |
+| `guard.apply_failed` | 改动没能生效，已恢复原来的设置 | 查看任务日志里的原因 |
+| `guard.selfcheck_failed` | 改动后自检不通过，已自动恢复原来的设置 | 查看任务日志里的检查结果 |
+| `guard.token_invalid` | 确认链接已失效（已用过、已过期或不正确） | 如果设置已经恢复，请重新操作一次 |
+| `guard.persist_failed` | 设置已保留，但没能保存到硬盘，服务器重启后会回到原来的设置 | 请把日志发给我 |
+| `guard.restore_failed` | 自动恢复失败，需要手动处理 | 请用 SSH 登录服务器执行 vps firewall-reset 或 vps xray-reset |
+| `guard.unknown_kind` | 使用了没有登记的危险改动类型 | 请把日志发给我 |
 
 其中 `fetch.*`、`firewall.*`、`edge.*` 四个是 02 号第二节的示例编号，先登记在这里，由对应模块以后使用。
 

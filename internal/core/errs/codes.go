@@ -52,6 +52,17 @@ const (
 
 	EventsUnknownHook  = "events.unknown_hook"
 	EventsHookRejected = "events.hook_rejected"
+
+	JobsLowMemory   = "jobs.low_memory"
+	JobsInterrupted = "jobs.interrupted"
+
+	GuardBusy            = "guard.busy"
+	GuardApplyFailed     = "guard.apply_failed"
+	GuardSelfcheckFailed = "guard.selfcheck_failed"
+	GuardTokenInvalid    = "guard.token_invalid"
+	GuardPersistFailed   = "guard.persist_failed"
+	GuardRestoreFailed   = "guard.restore_failed"
+	GuardUnknownKind     = "guard.unknown_kind"
 )
 
 // Entry 是编号表里的一条：编号和默认的中文说明。
@@ -111,6 +122,17 @@ var table = map[string]Entry{
 
 	EventsUnknownHook:  {EventsUnknownHook, "使用了没有登记的事件钩子", "请把日志发给我"},
 	EventsHookRejected: {EventsHookRejected, "有模块不同意这次操作，已停止", "按提示先处理相关内容后再试"},
+
+	JobsLowMemory:   {JobsLowMemory, "服务器空闲内存不够，任务推迟 30 分钟后仍无法执行", "关掉暂时不用的软件后再试"},
+	JobsInterrupted: {JobsInterrupted, "面板重启，这个任务被中断了", "需要的话请重新操作"},
+
+	GuardBusy:            {GuardBusy, "上一个危险改动还在等你确认，请先确认或恢复它", "在页面顶部的倒计时条上点“确认保留”或“立即恢复”"},
+	GuardApplyFailed:     {GuardApplyFailed, "改动没能生效，已恢复原来的设置", "查看任务日志里的原因"},
+	GuardSelfcheckFailed: {GuardSelfcheckFailed, "改动后自检不通过，已自动恢复原来的设置", "查看任务日志里的检查结果"},
+	GuardTokenInvalid:    {GuardTokenInvalid, "确认链接已失效（已用过、已过期或不正确）", "如果设置已经恢复，请重新操作一次"},
+	GuardPersistFailed:   {GuardPersistFailed, "设置已保留，但没能保存到硬盘，服务器重启后会回到原来的设置", "请把日志发给我"},
+	GuardRestoreFailed:   {GuardRestoreFailed, "自动恢复失败，需要手动处理", "请用 SSH 登录服务器执行 vps firewall-reset 或 vps xray-reset"},
+	GuardUnknownKind:     {GuardUnknownKind, "使用了没有登记的危险改动类型", "请把日志发给我"},
 }
 
 // Lookup 查编号表里的默认说明。
