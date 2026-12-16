@@ -64,6 +64,14 @@
 | `store.open_failed` | 打不开面板数据库 | 请检查数据目录的权限和硬盘剩余空间 |
 | `store.migrate_failed` | 数据库升级失败，已停止启动以免数据出错 | 请把日志发给我，不要手动修改数据库 |
 | `store.query_failed` | 读写面板数据库失败 | 请稍后重试；多次出现请把日志发给我 |
+| `host.read_failed` | 读取主机信息失败 | 请把日志发给我 |
+| `host.unsupported` | 这台机器上不支持读取这项信息 | 请把日志发给我 |
+| `host.public_ip_unknown` | 没能自动查到服务器的公网 IP | 请在系统设置里手动填写公网 IP |
+| `svc.invalid_name` | 服务名称不对，已拒绝 | 请把日志发给我 |
+| `svc.action_failed` | 操作系统服务失败 | 查看该服务的最近日志 |
+| `svc.invalid_unit` | 服务文件内容不对，已拒绝 | 请把日志发给我 |
+| `events.unknown_hook` | 使用了没有登记的事件钩子 | 请把日志发给我 |
+| `events.hook_rejected` | 有模块不同意这次操作，已停止 | 按提示先处理相关内容后再试 |
 
 其中 `fetch.*`、`firewall.*`、`edge.*` 四个是 02 号第二节的示例编号，先登记在这里，由对应模块以后使用。
 

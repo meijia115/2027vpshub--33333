@@ -41,6 +41,17 @@ const (
 	StoreOpenFailed    = "store.open_failed"
 	StoreMigrateFailed = "store.migrate_failed"
 	StoreQueryFailed   = "store.query_failed"
+
+	HostReadFailed      = "host.read_failed"
+	HostUnsupported     = "host.unsupported"
+	HostPublicIPUnknown = "host.public_ip_unknown"
+
+	SvcInvalidName  = "svc.invalid_name"
+	SvcActionFailed = "svc.action_failed"
+	SvcInvalidUnit  = "svc.invalid_unit"
+
+	EventsUnknownHook  = "events.unknown_hook"
+	EventsHookRejected = "events.hook_rejected"
 )
 
 // Entry 是编号表里的一条：编号和默认的中文说明。
@@ -89,6 +100,17 @@ var table = map[string]Entry{
 	StoreOpenFailed:    {StoreOpenFailed, "打不开面板数据库", "请检查数据目录的权限和硬盘剩余空间"},
 	StoreMigrateFailed: {StoreMigrateFailed, "数据库升级失败，已停止启动以免数据出错", "请把日志发给我，不要手动修改数据库"},
 	StoreQueryFailed:   {StoreQueryFailed, "读写面板数据库失败", "请稍后重试；多次出现请把日志发给我"},
+
+	HostReadFailed:      {HostReadFailed, "读取主机信息失败", "请把日志发给我"},
+	HostUnsupported:     {HostUnsupported, "这台机器上不支持读取这项信息", "请把日志发给我"},
+	HostPublicIPUnknown: {HostPublicIPUnknown, "没能自动查到服务器的公网 IP", "请在系统设置里手动填写公网 IP"},
+
+	SvcInvalidName:  {SvcInvalidName, "服务名称不对，已拒绝", "请把日志发给我"},
+	SvcActionFailed: {SvcActionFailed, "操作系统服务失败", "查看该服务的最近日志"},
+	SvcInvalidUnit:  {SvcInvalidUnit, "服务文件内容不对，已拒绝", "请把日志发给我"},
+
+	EventsUnknownHook:  {EventsUnknownHook, "使用了没有登记的事件钩子", "请把日志发给我"},
+	EventsHookRejected: {EventsHookRejected, "有模块不同意这次操作，已停止", "按提示先处理相关内容后再试"},
 }
 
 // Lookup 查编号表里的默认说明。
