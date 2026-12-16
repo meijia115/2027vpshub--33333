@@ -1,0 +1,25 @@
+# 编译产物
+/dist/
+/bin/
+*.exe
+*.test
+*.out
+coverage.*
+
+# 本地临时文件
+/tmp/
+*.log
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# 编辑器
+.vscode/
+.idea/
+
+# 秘密：任何情况下都不提交
+*.key
+*.pem
+.env
+.env.*
+secrets/
