@@ -322,3 +322,101 @@ go.mod 和 go.sum 的写法依据 Go 1.17 以后的“模块图裁剪”规则�
 13. **store 的 Tx 里不能再调用 db.Exec**：写连接池只有 1 个连接，在 Tx 的函数里再调用 `db.Exec` / `db.Tx` 会一直等下去。已写进 README 和注释；读操作（Query）不受影响。
 14. **forbidscan 的局限（沿用 core-01 第 8 条）**：它只拦 `os.WriteFile`，不拦 `os.OpenFile`、`os.Link`。本次只有 safefile 用了这两个；store 和 secret 的非测试代码里没有直接写文件。
 15. **T-08 只做了 errs、execx、store 三处**：events（审计、进度推送）、api、notify 等以后各自补。
+
+---
+
+## 第 2 轮修改（2026-12-16，在提交 9ca3fc09 之上）
+
+背景：第 1 轮推送后 9 项自动检查里第 1 项（格式）、第 7 项（依赖清单）变红；审查提出 1 个一般问题（safefile 没保留文件原来的主人）和 2 个建议（密码计算位置用 defer 让出、打码名单不丢旧的）；项目主人批准新建 `.gitattributes`。本轮同样**没有 Go 环境、没有运行 git**，结果以推送后的自动检查为准。
+
+本轮改动文件全部在白名单内：`go.sum`、`internal/core/secret/**`、`internal/core/safefile/**`、`.gitattributes`、本交付单。**`go.mod` 没有改**，其他 5 个包（config、errs、clock、execx、store）一个字没动。新写内容都是 LF 换行、制表符缩进、行尾无空格，已用 Python 在本机逐个文件自查。
+
+### 第 1 件：第 1 项格式检查（gofmt）
+
+- **改了哪个文件**：`internal/core/secret/secret_test.go`
+- **具体问题**：第 1 轮文件的**第 157 行**（`TestEncryptDecrypt` 里）
+  `if Redact("x " + plain) != "x ******" {`
+  gofmt 要求写成 `if Redact("x "+plain) != "x ******" {`。规则是：gofmt 按"嵌套深度"决定加不加空格——`Redact(...)` 本身是 `!=` 的一边，它括号里的 `+` 算是更深一层，深层的 `+ - * /` 两边**不加**空格（而外层的 `!=` 两边加空格）。现在这一行在新文件的第 166 行。
+- **同类的第二处**：第 1 轮文件第 101 行 `if Redact("FAKE_SECRET_bound_" + strconv.Itoa(maxRedactEntries-1)) != Mask {` 是同样的问题；这一行所在的测试在第 5 件事里整体改写了，已经不存在。
+- **自查**：写了一个小脚本扫描 7 个包全部 Go 文件，找"比较运算一边的函数调用、括号里有带空格的 `+ - * /`"以及"多参数函数调用里有带空格的 `+ - * /`"两类写法，修改后零命中（旧文件里命中的正是上面两行）。本轮新写的代码也都按这个规则写。
+
+### 第 2 件：第 7 项依赖清单（go.sum）
+
+- **改了哪个文件**：`go.sum`（`go.mod` 不变）。
+- **怎么改的**：把总指挥给的文件 `core02_gosum_add.txt` 里的行和原有 22 行合并，按 Go 的标准顺序排好（按模块路径的字节序，同一模块先 `h1:` 行、后 `/go.mod` 行），一行一个，LF 结尾。没有自己编写或计算任何一行。
+- **⚠ 行数和交代的不一致，请总指挥核对**：交代说要加 36 行（18 个模块各 2 行），最终 58 行；但给我的文件里**实际只有 30 行、15 个模块**（用脚本数过，没有 CR、没有空行、没有重复），所以现在 go.sum 是 **52 行**，不是 58 行。这 15 个模块是：
+  `github.com/google/pprof`、`github.com/hashicorp/golang-lru/v2`、`golang.org/x/mod`、`golang.org/x/sync`、`golang.org/x/tools`、`modernc.org/cc/v4`、`modernc.org/ccgo/v4`、`modernc.org/fileutil`、`modernc.org/gc/v2`、`modernc.org/gc/v3`、`modernc.org/goabi0`、`modernc.org/opt`、`modernc.org/sortutil`、`modernc.org/strutil`、`modernc.org/token`。
+  我对照了 `modernc.org/libc v1.80.1` 和 `modernc.org/sqlite v1.64.0` 在官方代理上的 go.mod：除去 go.sum 里原有的模块，它们额外列出的正好就是这 15 个，没有第 16 个；`golang.org/x/crypto v0.62.0` 的 go.mod 还列了 `golang.org/x/net`、`golang.org/x/term`，但不在给我的文件里。所以我倾向于"18 个模块"是笔误、52 行就是对的；**如果 GitHub 日志里确实是 36 行，就是有 3 个模块（6 行）没抄进文件**，请把缺的行补给我，我再合并一次。
+
+### 第 3 件：safefile 保留文件原来的主人（属主、属组）
+
+- **改了哪些文件**：
+  - `internal/core/safefile/write.go`（修改）：新增可替换的包级变量 `chown`（默认 `os.Chown`）和 `ownerOf`（默认取系统属主）；新增 `fileOwner`（uid、gid）；新增对外函数 **`WriteAtomicKeepOwner(路径, 内容, 权限)`**；`WriteAtomic` 不变（新文件属于当前用户），和 `WriteAtomicKeepOwner`、Apply 的备份和换回共用内部的 `writeAtomic(…, 属主)`；临时文件写好后、改名前，如果要求保留属主，就先对**临时文件** chown，再 chmod、Sync。chown 失败时删掉临时文件、返回 `safefile.write_failed`（说明"新文件无法保留原文件的属主和属组，原来的文件没有改动"，详情写明原属主 uid、gid），原文件完全没动。临时文件本来就属于原属主时（例如原文件本来就属于 root）不再多余地 chown。
+  - `internal/core/safefile/apply.go`（修改）：读旧文件时一并记下属主（`oldFile` 结构：是否存在、内容、权限、属主）；新内容的临时文件、`.vpshub.bak` 备份、失败换回的文件**都用原文件的 uid/gid**；换回用的是改动前记下的属主，不从新文件上读。原来不存在的文件按当前用户创建（不 chown）。
+  - `internal/core/safefile/owner_unix.go`（新增，`//go:build linux || darwin`）：从 `Sys().(*syscall.Stat_t)` 取 Uid、Gid。
+  - `internal/core/safefile/owner_other.go`（新增，`//go:build !linux && !darwin`）：其他系统（Windows 开发机）上不取属主、不 chown。拆分方式和 execx 的 `proc_unix.go` / `proc_other.go` 一致。
+  - `internal/core/safefile/safefile_test.go`（修改：新增测试）、`README.md`（新增"保留文件原来的主人"一节，对外函数表加 `WriteAtomicKeepOwner`）、`doc.go`（包说明补一句）。
+- **我多做的一个决定，请确认**：备份文件 `.vpshub.bak` 也保留原属主。理由：备份是给"换回失败、需要手动恢复"时用的，属主和原文件一致，手动拷回去也不会弄错主人；备份时 chown 失败同样当作失败，原文件不动。
+- **新增的测试（8 个）**：测试里把 `ownerOf` 换成"名字是原文件的那个文件属于 uid 12345、gid 23456"（模拟原文件属于某个普通用户，和跑测试的用户不同），把 `chown` 换成只记录参数的假函数（CI 不是 root，不能真的改给别人）。
+  - `TestApplyKeepsOwner`：替换成功后，chown 正好调用 2 次（新内容、备份），传入的都是原文件的 uid 12345 / gid 23456，改的都是同目录的临时文件（证明在改名之前）。
+  - `TestApplyChownFailedKeepsOld`：chown 失败 → `safefile.write_failed`，详情带 `uid=12345`；原文件内容和权限不变、没有临时文件、没有备份、没有执行检查和重载。
+  - `TestApplyRollbackKeepsOwner`：重载后检查失败 → 换回，chown 共 3 次（新内容、备份、换回），全部是原文件的 uid/gid，换回后内容、权限和改动前一致。
+  - `TestApplyRollbackChownFails`：换回时 chown 失败 → `safefile.rollback_failed`，错误链保留原因，备份仍在。
+  - `TestWriteAtomicKeepOwner`：原来没有文件时不 chown；原来有文件时 chown 1 次、参数是原文件的；普通 `WriteAtomic` 不 chown。
+  - `TestWriteAtomicKeepOwnerErrors`：chown 失败时原文件内容不变、无临时文件；读不到原文件信息、相对路径时报错。
+  - `TestWriteAtomicKeepOwnerSkipsSameOwner`：临时文件已经属于原属主时不 chown。
+  - `TestSysOwner`：真正取属主的函数在 Linux 上取到的是当前用户 uid；没有系统信息时返回空；Windows 上不取。
+- **覆盖率**：新增代码只有"取不到临时文件信息"这一个两行的分支没有测到；`owner_other.go` 在 Linux 上不参与编译。safefile 预计仍在 85% 左右（≥ 80%）。
+- 因为"属主已一致就不 chown"，CI 上原有的 T-09 测试走的是真实的取属主函数、但不会真的调用 chown，不受"CI 不是 root"影响。
+
+### 第 4 件：secret 密码计算位置一定会让出来
+
+- **改了哪个文件**：`internal/core/secret/password.go`：`HashPassword`、`VerifyPassword` 里 `acquireSlot` 成功后立即 `defer releaseSlot()`，去掉原来计算后的 `releaseSlot()`。即使计算中途 panic，位置也一定会让出来。
+- **新增测试**：`TestSlotReleasedOnPanic`：把计算函数换成一定 panic 的假函数，`HashPassword`、`VerifyPassword` 各连续调用 3 次（超过 2 个位置），每次都确实 panic，最后 2 个位置全部空出来。万一没让出，第 3 次会排队，测试设了 5 秒时限，不会卡死，而是直接报错。
+- README 补了一句说明。
+
+### 第 5 件：秘密打码名单不再丢掉旧的
+
+- **改了哪些文件**：`internal/core/secret/redact.go` 删除 `maxRedactEntries`（4096）和"满了丢最早一条"的代码，注释写明为什么不设上限；`internal/core/secret/README.md` 改为"登记过的秘密永远打码，登记表不设上限、从不丢掉旧的；已经去重，条数只等于不同秘密的个数，不会无限增长"。第 1 轮"没做完 / 有疑问的地方"第 8 条里"登记表最多 4096 条，满了丢最早的"这句话作废。
+- **测试**：`TestRedactRegistryIsBounded` 改写为 `TestRedactRegistryKeepsAll`：先登记 1 个，再登记 5000 个不同的值（超过原来的 4096），然后把这 5000 个和第 1 个全部再登记一遍；检查名单正好 5001 条（不丢、不重复），最早登记的和最近登记的都仍然打码。
+
+### 第 6 件：新建 `.gitattributes`
+
+- **新增文件**：仓库根目录 `.gitattributes`，内容为总指挥建议的 4 行（`* text=auto eol=lf`、`*.sql text eol=lf`、`*.go text eol=lf` 和一行中文说明），另加常见二进制后缀 `*.png *.jpg *.jpeg *.gif *.ico *.woff *.woff2 *.gz *.zip` 标为 `binary`（不转换换行、不做文字比较），没有多加别的。
+- **说明**：我在本机检查到，这台电脑上的工作目录里有 104 个**以前取出的**文件现在是 CRLF 换行（例如 `README.md`、`docs/` 下的文档、`tools/` 下的代码；都是 Git 在 Windows 上取出时自动转换的，仓库里存的是 LF，所以 GitHub 上 gofmt 能通过）。加了 `.gitattributes` 不会改动仓库里存的内容；这些本机文件不用管、**不要提交**。如果想让本机的文件也变回 LF，可以在全部提交完、推送之后执行一次 `git checkout-index --force --all`（用仓库里的内容按新规则重新写出工作目录；只在没有未提交改动时执行），之后 `git status` 应该显示没有改动。
+
+### 第 7 件：第 2 项（测试与覆盖率）
+
+- 写这一节时还没有收到第 2 项的结果，本轮没有针对它的改动。收到失败信息后再修。
+
+### 本轮的"故意违规自测"更新
+
+- 第 1 轮表里"第 2 项（T-09 换回旧文件）"那一行要改的代码变了：现在是 `internal/core/safefile/apply.go` 的 `rollback` 函数里把 `rbErr = writeAtomic(spec.Path, prev.data, prev.perm, prev.owner)` 改成 `rbErr = nil`，应该看到的结果不变。
+- 新增一条：`internal/core/safefile/write.go` 的 `writeTemp` 里把 `chown(tmp, own.uid, own.gid)` 改成 `chown(tmp, 0, 0)` → 第 2 项变红：`TestApplyKeepsOwner` 等失败，提示"改属主时传入的应该是原文件的 uid 12345、gid 23456"。
+- 新增一条：`internal/core/secret/password.go` 的 `HashPassword` 里把 `defer releaseSlot()` 删掉 → 第 2 项变红：`TestSlotReleasedOnPanic` 失败（座位没让出）。
+
+### 仍不确定的地方
+
+| 项目 | 判断 | 说明 |
+|---|---|---|
+| 第 7 项依赖清单 | **我不确定** | 取决于上面说的"30 行还是 36 行"。如果 GitHub 要的就是这 15 个模块，第 7 项会变绿；如果还缺 3 个模块，CI 会再打印出缺的行 |
+| 第 1 项格式 | 我预计会通过 | 找到的那一行完全符合 gofmt 规则，同类写法全仓库 7 个包扫过零命中；如果仍然变红，请把它列出的文件名告诉我（或者在有 Go 的电脑上对该文件执行一次 `gofmt -w`，不影响逻辑） |
+| `//go:build linux \|\| darwin` 拆分 | 我预计会通过 | 第 3 项双架构编译都是 linux，用的是 `owner_unix.go`；`syscall.Stat_t` 的 Uid、Gid 在 linux/amd64 和 linux/arm64 上都是 uint32，转成 int 没问题 |
+| 打码名单测试的速度 | 我预计会通过 | 5001 个值的替换器只生成一两次，数据竞争检测下也应在 1 秒内 |
+| 覆盖率 | 我预计会通过 | secret 约 90%（删掉了一段代码、多了一个测试）；safefile 约 85% |
+
+### 建议的提交拆分（第 2 轮）
+
+在仓库根目录、`dev/core` 分支上按顺序执行（每步 `git add <路径>` 后 `git commit -m "<说明>"`），全部提交完再 `git push origin dev/core`。`secret_test.go` 这一个文件里同时有第 1、4、5 件事的改动（格式修正 + 两个测试），整文件提交没法拆开，所以单独作为一次"测试文件"提交，放在第 4、5 件事的代码之后；中间某次提交单独看可能编译不了（例如第 3 步删了 `maxRedactEntries`，旧测试还在用它），这是正常的，GitHub 只检查最后一次。
+
+| # | 命令 | 提交说明 |
+|---|---|---|
+| 1 | `git add go.sum` | `[core] 补齐 go.sum 里 go mod tidy 要求的依赖指纹` |
+| 2 | `git add internal/core/secret/password.go` | `[core] 密码计算位置改用 defer 让出，计算中途出错也不会占着` |
+| 3 | `git add internal/core/secret/redact.go internal/core/secret/README.md` | `[core] 秘密打码名单不再丢掉旧的` |
+| 4 | `git add internal/core/secret/secret_test.go` | `[core] 修正 secret 测试文件格式，并补充让座和打码名单的测试` |
+| 5 | `git add internal/core/safefile/` | `[core] 改配置文件时保留原文件的属主和属组` |
+| 6 | `git add .gitattributes` | `[core] 新增 .gitattributes，文本文件一律用 LF 换行` |
+| 7 | `git add docs/deliveries/core-02.md` | `[core] 交付单 core-02 第 2 轮修改` |
+
+提交前先 `git status` 看一眼：除了上面这些路径，不应该有其他文件被改动；如果显示别的文件（尤其是只有换行变化的），不要提交它们，告诉总指挥。推送后 9 项检查预计：第 1～6、8、9 项绿色；第 7 项取决于 go.sum 行数（见上表）；第 2 项里 secret、safefile 两个包显示"［达标］"。
