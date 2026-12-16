@@ -1,0 +1,6 @@
+# 秘密扫描的放行样例：测试用的假秘密一律以 FAKE_SECRET_ 开头，扫描器会放行它们。
+password = "FAKE_SECRET_password_123"
+api_token: "FAKE_SECRET_token_abc"
+"smtp_password": "FAKE_SECRET_smtp_456"
+-----BEGIN PRIVATE KEY----- FAKE_SECRET_示例私钥开头（只是样例，不是真密钥）
+ghp_FAKE_SECRET_000000000000000000000000000000000000
