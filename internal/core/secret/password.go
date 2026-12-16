@@ -78,8 +78,9 @@ func HashPassword(ctx context.Context, password string) (string, error) {
 	if err := acquireSlot(ctx); err != nil {
 		return "", err
 	}
+	// 用 defer 让出座位：即使计算中途 panic，座位也一定会让出来，不会越用越少。
+	defer releaseSlot()
 	key := argonIDKey([]byte(password), salt, ArgonTime, ArgonMemory, ArgonThreads, ArgonKeyLen)
-	releaseSlot()
 	return encodeHash(argonParams{memory: ArgonMemory, time: ArgonTime, threads: ArgonThreads, salt: salt, hash: key}), nil
 }
 
@@ -97,8 +98,9 @@ func VerifyPassword(ctx context.Context, encoded, password string) (bool, error)
 	if err := acquireSlot(ctx); err != nil {
 		return false, err
 	}
+	// 同上：即使计算中途 panic，座位也一定会让出来。
+	defer releaseSlot()
 	got := argonIDKey([]byte(password), p.salt, p.time, p.memory, p.threads, uint32(len(p.hash)))
-	releaseSlot()
 	return subtle.ConstantTimeCompare(got, p.hash) == 1, nil
 }
 
