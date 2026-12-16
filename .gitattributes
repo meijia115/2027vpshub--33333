@@ -1,0 +1,15 @@
+# 所有文本文件一律使用 LF 换行（Windows 上拉取也不转换），避免数据库升级脚本等按字节计算的指纹因换行变化而对不上。
+* text=auto eol=lf
+*.sql text eol=lf
+*.go text eol=lf
+
+# 常见二进制文件：不当作文本、不转换换行、不做文字比较。
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.woff binary
+*.woff2 binary
+*.gz binary
+*.zip binary
