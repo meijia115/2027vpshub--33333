@@ -1,0 +1,18 @@
+# 由 VPS Hub 生成，请不要手动修改，改了会被覆盖
+[Unit]
+Description=演示 100%% 转义
+After=network.target xray.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+User=demo
+Group=demo
+WorkingDirectory=/opt/vps-hub/data/demo
+EnvironmentFile=/etc/vps-hub/demo.env
+ExecStart=/opt/vps-hub/apps/demo/1.0/demo "C:\\dir" "say \"hi\"" "$$HOME" "50%%" "a b;c 'x'" ""
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
