@@ -535,3 +535,216 @@ func TestTail(t *testing.T) {
 		t.Fatalf("应该保留最后的字符：%q", got)
 	}
 }
+
+// 假的原文件属主：模拟原文件属于某个普通用户（和跑测试的用户不同）。
+const (
+	fakeUID = 12345
+	fakeGID = 23456
+)
+
+// chownCall 是一次假的改属主调用。
+type chownCall struct {
+	path string
+	uid  int
+	gid  int
+}
+
+// fakeOwners 把"取属主"换成：名字是 name 的文件属于 fakeUID/fakeGID，其他文件取不到属主；
+// 把"改属主"换成只做记录的假函数（CI 不是 root，不能真的改给别人）。failAt 大于 0 时，从第 failAt 次调用起返回失败。
+func fakeOwners(t *testing.T, name string, failAt int) *[]chownCall {
+	t.Helper()
+	savedOwner, savedChown := ownerOf, chown
+	t.Cleanup(func() { ownerOf, chown = savedOwner, savedChown })
+	ownerOf = func(info fs.FileInfo) *fileOwner {
+		if info.Name() != name {
+			return nil
+		}
+		return &fileOwner{uid: fakeUID, gid: fakeGID}
+	}
+	calls := &[]chownCall{}
+	chown = func(path string, uid, gid int) error {
+		*calls = append(*calls, chownCall{path: path, uid: uid, gid: gid})
+		if failAt > 0 && len(*calls) >= failAt {
+			return errors.New("模拟改属主失败")
+		}
+		return nil
+	}
+	return calls
+}
+
+// assertChowns 检查改属主的调用：次数为 n，每次传入的都是原文件的 uid/gid，而且改的都是同目录的临时文件（改名之前）。
+func assertChowns(t *testing.T, calls []chownCall, n int, dir string) {
+	t.Helper()
+	if len(calls) != n {
+		t.Fatalf("改属主应该调用 %d 次，实际 %d 次：%+v", n, len(calls), calls)
+	}
+	for _, c := range calls {
+		if c.uid != fakeUID || c.gid != fakeGID {
+			t.Fatalf("改属主时传入的应该是原文件的 uid %d、gid %d，实际 %+v", fakeUID, fakeGID, c)
+		}
+		if filepath.Dir(c.path) != dir || !strings.Contains(filepath.Base(c.path), ".vpshub-tmp-") {
+			t.Fatalf("改属主应该在改名之前对同目录的临时文件做，实际改的是 %q", c.path)
+		}
+	}
+}
+
+// 改配置文件时，新文件和备份都保留原文件的属主和属组。
+func TestApplyKeepsOwner(t *testing.T) {
+	dir, path := setup(t, "old", 0o640)
+	calls := fakeOwners(t, "app.conf", 0)
+	if err := New(newFakeRunner(), &fakeReloader{}).Apply(context.Background(), spec(path, "new")); err != nil {
+		t.Fatal(err)
+	}
+	assertFile(t, path, "new", 0o644)
+	assertFile(t, path+BackupSuffix, "old", 0o640)
+	assertNoTemp(t, dir)
+	// 第 1 次是新内容的临时文件，第 2 次是备份的临时文件。
+	assertChowns(t, *calls, 2, dir)
+}
+
+// 改属主失败当作写入失败：原文件一点没动，不备份、不检查、不重载。
+func TestApplyChownFailedKeepsOld(t *testing.T) {
+	dir, path := setup(t, "old", 0o640)
+	calls := fakeOwners(t, "app.conf", 1)
+	runner, reloader := newFakeRunner(), &fakeReloader{}
+	err := New(runner, reloader).Apply(context.Background(), spec(path, "new"))
+	if !errs.Is(err, errs.SafefileWriteFailed) {
+		t.Fatalf("改属主失败时应该返回 safefile.write_failed：%v", err)
+	}
+	if !strings.Contains(err.Error(), "uid=12345") {
+		t.Fatalf("错误详情里应该写明原属主：%v", err)
+	}
+	assertFile(t, path, "old", 0o640)
+	assertNoTemp(t, dir)
+	if _, err := os.Stat(path + BackupSuffix); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatal("改属主失败时不应该动备份")
+	}
+	if len(runner.Calls()) != 0 || len(reloader.Calls()) != 0 {
+		t.Fatal("改属主失败时不应该检查或重载")
+	}
+	assertChowns(t, *calls, 1, dir)
+}
+
+// 失败换回旧文件时，换回的文件也保留原文件的属主和属组。
+func TestApplyRollbackKeepsOwner(t *testing.T) {
+	dir, path := setup(t, "old", 0o640)
+	calls := fakeOwners(t, "app.conf", 0)
+	s := spec(path, "new")
+	s.Verify = func(context.Context) error { return errors.New("服务不正常") }
+	err := New(newFakeRunner(), &fakeReloader{}).Apply(context.Background(), s)
+	if !errs.Is(err, errs.SafefileVerifyFailed) {
+		t.Fatalf("应该返回 safefile.verify_failed：%v", err)
+	}
+	assertFile(t, path, "old", 0o640)
+	assertNoTemp(t, dir)
+	// 新内容、备份、换回各一次。
+	assertChowns(t, *calls, 3, dir)
+}
+
+// 换回时改属主失败：返回 safefile.rollback_failed，备份仍在，可以手动恢复。
+func TestApplyRollbackChownFails(t *testing.T) {
+	dir, path := setup(t, "old", 0o640)
+	calls := fakeOwners(t, "app.conf", 3)
+	s := spec(path, "new")
+	s.Verify = func(context.Context) error { return errors.New("服务不正常") }
+	err := New(newFakeRunner(), &fakeReloader{}).Apply(context.Background(), s)
+	if !errs.Is(err, errs.SafefileRollbackFailed) || !errs.Is(err, errs.SafefileVerifyFailed) {
+		t.Fatalf("换回时改属主失败应该返回 safefile.rollback_failed 并保留原因：%v", err)
+	}
+	assertFile(t, path+BackupSuffix, "old", 0o640)
+	assertNoTemp(t, dir)
+	assertChowns(t, *calls, 3, dir)
+}
+
+func TestWriteAtomicKeepOwner(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "data.bin")
+	calls := fakeOwners(t, "data.bin", 0)
+	// 原来没有这个文件：按当前用户创建，不改属主。
+	if err := WriteAtomicKeepOwner(path, []byte("one"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	assertFile(t, path, "one", 0o600)
+	if len(*calls) != 0 {
+		t.Fatalf("原来没有文件时不应该改属主：%+v", *calls)
+	}
+	// 原来有这个文件：保留它的属主和属组。
+	if err := WriteAtomicKeepOwner(path, []byte("two"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	assertFile(t, path, "two", 0o640)
+	assertNoTemp(t, dir)
+	assertChowns(t, *calls, 1, dir)
+	// 普通的 WriteAtomic 不改属主。
+	if err := WriteAtomic(path, []byte("three"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	assertChowns(t, *calls, 1, dir)
+}
+
+func TestWriteAtomicKeepOwnerErrors(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "data.bin")
+	if err := WriteAtomic(path, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fakeOwners(t, "data.bin", 1)
+	if err := WriteAtomicKeepOwner(path, []byte("lost"), 0o644); !errs.Is(err, errs.SafefileWriteFailed) {
+		t.Fatalf("改属主失败时应该返回 safefile.write_failed：%v", err)
+	}
+	assertFile(t, path, "keep", 0o600)
+	assertNoTemp(t, dir)
+	// 上一级是普通文件：读不到原文件信息（或建不了临时文件），不做任何改动。
+	if err := WriteAtomicKeepOwner(filepath.Join(path, "child"), []byte("x"), 0o600); !errs.Is(err, errs.SafefileWriteFailed) {
+		t.Fatalf("读不到原文件时应该返回 safefile.write_failed：%v", err)
+	}
+	if err := WriteAtomicKeepOwner("relative.bin", []byte("x"), 0o600); !errs.Is(err, errs.CoreInvalidArgument) {
+		t.Fatalf("相对路径应该被拒绝：%v", err)
+	}
+	assertFile(t, path, "keep", 0o600)
+}
+
+// 临时文件已经属于原文件的属主时（例如原文件本来就属于当前用户），不再多余地改属主。
+func TestWriteAtomicKeepOwnerSkipsSameOwner(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "same.bin")
+	if err := WriteAtomic(path, []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	calls := fakeOwners(t, "same.bin", 0)
+	ownerOf = func(fs.FileInfo) *fileOwner { return &fileOwner{uid: fakeUID, gid: fakeGID} }
+	if err := WriteAtomicKeepOwner(path, []byte("new"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	assertFile(t, path, "new", 0o600)
+	if len(*calls) != 0 {
+		t.Fatalf("属主已经一致时不应该再改属主：%+v", *calls)
+	}
+}
+
+// noSysInfo 是不带系统信息的文件信息，模拟文件系统不提供属主的情况。
+type noSysInfo struct{ fs.FileInfo }
+
+func (noSysInfo) Sys() any { return nil }
+
+// sysOwner 是真正取属主的函数：Linux、macOS 上取到的应该是当前用户（文件是测试自己建的），其他系统上不取。
+func TestSysOwner(t *testing.T) {
+	if got := sysOwner(noSysInfo{}); got != nil {
+		t.Fatalf("取不到系统信息时应该返回 nil：%+v", got)
+	}
+	_, path := setup(t, "x", 0o644)
+	info, err := os.Lstat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := sysOwner(info)
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		if got != nil {
+			t.Fatalf("这个系统上不应该取属主：%+v", got)
+		}
+		return
+	}
+	if got == nil || got.uid != os.Getuid() {
+		t.Fatalf("应该取到当前用户的 uid %d，实际 %+v", os.Getuid(), got)
+	}
+}

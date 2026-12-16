@@ -73,6 +73,8 @@ func lockPath(path string) func() {
 //
 // 检查失败、替换失败时原文件没有被动过；重载失败、重载后检查失败时自动换回，返回的错误说明"已换回"；
 // 换回也失败时返回 safefile.rollback_failed，提醒需要手动处理。
+// 新文件、备份文件、换回的文件都保留原文件的属主和属组（Linux、macOS 上）；原来没有这个文件的按当前用户创建。
+// 改属主失败当作写入失败，原文件不动。
 func (a *Applier) Apply(ctx context.Context, spec Spec) error {
 	perm, err := a.validate(spec)
 	if err != nil {
@@ -81,11 +83,12 @@ func (a *Applier) Apply(ctx context.Context, spec Spec) error {
 	unlock := lockPath(spec.Path)
 	defer unlock()
 
-	old, oldPerm, existed, err := readOld(spec.Path)
+	prev, err := readOld(spec.Path)
 	if err != nil {
 		return err
 	}
-	tmp, err := writeTemp(spec.Path, spec.Content, perm)
+	// 新文件保留原文件的属主和属组（原来没有这个文件时按当前用户创建）；改属主失败时原文件没动。
+	tmp, err := writeTemp(spec.Path, spec.Content, perm, prev.owner)
 	if err != nil {
 		return err
 	}
@@ -95,8 +98,8 @@ func (a *Applier) Apply(ctx context.Context, spec Spec) error {
 			return err
 		}
 	}
-	if existed {
-		if err := WriteAtomic(spec.Path+BackupSuffix, old, oldPerm); err != nil {
+	if prev.existed {
+		if err := writeAtomic(spec.Path+BackupSuffix, prev.data, prev.perm, prev.owner); err != nil {
 			removeQuietly(tmp)
 			return errs.Wrap(err, errs.SafefileWriteFailed, "备份旧文件失败，原来的文件没有改动", "")
 		}
@@ -108,11 +111,11 @@ func (a *Applier) Apply(ctx context.Context, spec Spec) error {
 	syncDir(filepath.Dir(spec.Path))
 
 	if err := a.reload(ctx, spec.Reload); err != nil {
-		return a.rollback(ctx, spec, existed, old, oldPerm, errs.Wrap(err, errs.SafefileReloadFailed, "", ""))
+		return a.rollback(ctx, spec, prev, errs.Wrap(err, errs.SafefileReloadFailed, "", ""))
 	}
 	if spec.Verify != nil {
 		if err := spec.Verify(ctx); err != nil {
-			return a.rollback(ctx, spec, existed, old, oldPerm, errs.Wrap(err, errs.SafefileVerifyFailed, "", ""))
+			return a.rollback(ctx, spec, prev, errs.Wrap(err, errs.SafefileVerifyFailed, "", ""))
 		}
 	}
 	return nil
@@ -152,20 +155,29 @@ func (a *Applier) validate(spec Spec) (fs.FileMode, error) {
 	return spec.Perm, nil
 }
 
-// readOld 读取旧文件的内容和权限；文件不存在时 existed 为 false。
-func readOld(path string) (data []byte, perm fs.FileMode, existed bool, err error) {
+// oldFile 是改动前的文件，换回时按它原样恢复：existed 表示原来有没有这个文件；data、perm 是内容和权限；
+// owner 是属主和属组，取不到时（例如 Windows 上）为 nil，表示不改属主。
+type oldFile struct {
+	existed bool
+	data    []byte
+	perm    fs.FileMode
+	owner   *fileOwner
+}
+
+// readOld 读取旧文件的内容、权限和属主；文件不存在时 existed 为 false。
+func readOld(path string) (oldFile, error) {
 	info, err := os.Lstat(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, 0, false, nil
+		return oldFile{}, nil
 	}
 	if err != nil {
-		return nil, 0, false, errs.Wrap(err, errs.SafefileWriteFailed, "读不到原来的配置文件，没有做任何改动", "")
+		return oldFile{}, errs.Wrap(err, errs.SafefileWriteFailed, "读不到原来的配置文件，没有做任何改动", "")
 	}
-	data, err = os.ReadFile(path)
+	data, err := os.ReadFile(path)
 	if err != nil {
-		return nil, 0, false, errs.Wrap(err, errs.SafefileWriteFailed, "读不到原来的配置文件，没有做任何改动", "")
+		return oldFile{}, errs.Wrap(err, errs.SafefileWriteFailed, "读不到原来的配置文件，没有做任何改动", "")
 	}
-	return data, info.Mode().Perm(), true, nil
+	return oldFile{existed: true, data: data, perm: info.Mode().Perm(), owner: ownerOf(info)}, nil
 }
 
 // check 用检查命令检查临时文件。命令报错或退出码不是 0 都算没通过。
@@ -200,12 +212,14 @@ func (a *Applier) reload(ctx context.Context, services []string) error {
 
 // rollback 换回旧文件（原来没有就删掉新文件）并再重载一次。成功时返回原来的错误；换回也失败时返回
 // safefile.rollback_failed，错误链里同时带着"新文件为什么失败"和"换回为什么失败"。
-func (a *Applier) rollback(ctx context.Context, spec Spec, existed bool, old []byte, oldPerm fs.FileMode, cause *errs.Error) error {
+// 换回用的是和 WriteAtomicKeepOwner 相同的写法，属主用改动前记下的原属主（不从新文件上读，更可靠），
+// 所以换回后的文件内容、权限、属主、属组都和改动前一致。
+func (a *Applier) rollback(ctx context.Context, spec Spec, prev oldFile, cause *errs.Error) error {
 	rbCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), rollbackTimeout)
 	defer cancel()
 	var rbErr error
-	if existed {
-		rbErr = WriteAtomic(spec.Path, old, oldPerm)
+	if prev.existed {
+		rbErr = writeAtomic(spec.Path, prev.data, prev.perm, prev.owner)
 	} else if err := os.Remove(spec.Path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		rbErr = errs.Wrap(err, errs.SafefileWriteFailed, "删除新文件失败", "")
 	}
